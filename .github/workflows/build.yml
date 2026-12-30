@@ -1,0 +1,400 @@
+name: Build SonaCalendar APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Pillow for Icon Conversion
+        run: python3 -m pip install --quiet pillow
+
+      - name: Generate SonaCalendar Project & Convert Icon
+        run: |
+          python3 - << 'PYEOF'
+          import os, glob
+          from PIL import Image, ImageDraw
+
+          FILES = {}
+
+          FILES["settings.gradle.kts"] = '''pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "SonaCalendar"
+          include(":app")
+          '''
+
+          FILES["build.gradle.kts"] = '''plugins {
+              id("com.android.application") version "8.5.1" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+              id("com.google.devtools.ksp") version "1.9.24-1.0.20" apply false
+          }
+          '''
+
+          FILES["gradle.properties"] = '''org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          '''
+
+          FILES["gradle/wrapper/gradle-wrapper.properties"] = '''distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          '''
+
+          FILES["gradlew"] = "#!/usr/bin/env bash\nexec gradle \"$@\"\n"
+
+          FILES["app/build.gradle.kts"] = '''plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("com.google.devtools.ksp")
+          }
+
+          android {
+              namespace = "com.sona.calendar"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.sona.calendar"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              signingConfigs {
+                  getByName("debug") {
+                      storeFile = file("${rootDir}/app/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("debug")
+                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              buildFeatures { compose = true; buildConfig = true }
+              composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.2")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
+              implementation("androidx.activity:activity-compose:1.9.0")
+              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.room:room-runtime:2.6.1")
+              implementation("androidx.room:room-ktx:2.6.1")
+              ksp("androidx.room:room-compiler:2.6.1")
+              implementation("androidx.datastore:datastore-preferences:1.1.1")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          '''
+
+          FILES["app/proguard-rules.pro"] = "-keep class com.sona.calendar.data.model.** { *; }\n"
+
+          FILES["app/src/main/AndroidManifest.xml"] = '''<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+              <application
+                  android:name=".SonaApplication"
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="@string/app_name"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.SonaCalendar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <receiver android:name=".notifications.ReminderReceiver" android:exported="false" />
+              </application>
+          </manifest>
+          '''
+
+          FILES["app/src/main/res/values/strings.xml"] = '<resources><string name="app_name">SonaCalendar</string></resources>\n'
+          FILES["app/src/main/res/values/colors.xml"] = '<resources><color name="ic_launcher_bg">#070913</color></resources>\n'
+          FILES["app/src/main/res/values/themes.xml"] = '''<resources>
+              <style name="Theme.SonaCalendar" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@android:color/transparent</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+              </style>
+          </resources>
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/SonaApplication.kt"] = '''package com.sona.calendar
+
+          import android.app.Application
+          import com.sona.calendar.data.local.AppDatabase
+          import com.sona.calendar.data.prefs.UserPreferences
+          import com.sona.calendar.notifications.NotificationHelper
+
+          class SonaApplication : Application() {
+              lateinit var database: AppDatabase
+              lateinit var preferences: UserPreferences
+              override fun onCreate() {
+                  super.onCreate()
+                  database = AppDatabase.getInstance(this)
+                  preferences = UserPreferences(this)
+                  NotificationHelper.createNotificationChannel(this)
+              }
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/data/model/CalendarEvent.kt"] = '''package com.sona.calendar.data.model
+
+          import androidx.room.Entity
+          import androidx.room.PrimaryKey
+
+          @Entity(tableName = "calendar_events")
+          data class CalendarEvent(
+              @PrimaryKey(autoGenerate = true) val id: Long = 0,
+              val title: String,
+              val description: String = "",
+              val startTimeMillis: Long,
+              val endTimeMillis: Long,
+              val colorHex: Long = 0xFF7C4DFF,
+              val reminderMinutes: Int = -1,
+              val repeatType: String = "NONE",
+              val isCompleted: Boolean = false
+          )
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/data/local/EventDao.kt"] = '''package com.sona.calendar.data.local
+
+          import androidx.room.*
+          import com.sona.calendar.data.model.CalendarEvent
+          import kotlinx.coroutines.flow.Flow
+
+          @Dao
+          interface EventDao {
+              @Query("SELECT * FROM calendar_events ORDER BY startTimeMillis ASC")
+              fun getAllEvents(): Flow<List<CalendarEvent>>
+
+              @Query("SELECT * FROM calendar_events WHERE title LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' ORDER BY startTimeMillis ASC")
+              fun searchEvents(query: String): Flow<List<CalendarEvent>>
+
+              @Insert(onConflict = OnConflictStrategy.REPLACE)
+              suspend fun insertEvent(event: CalendarEvent): Long
+
+              @Update
+              suspend fun updateEvent(event: CalendarEvent)
+
+              @Delete
+              suspend fun deleteEvent(event: CalendarEvent)
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/data/local/AppDatabase.kt"] = '''package com.sona.calendar.data.local
+
+          import android.content.Context
+          import androidx.room.Database
+          import androidx.room.Room
+          import androidx.room.RoomDatabase
+          import com.sona.calendar.data.model.CalendarEvent
+
+          @Database(entities = [CalendarEvent::class], version = 1, exportSchema = false)
+          abstract class AppDatabase : RoomDatabase() {
+              abstract fun eventDao(): EventDao
+              companion object {
+                  @Volatile private var INSTANCE: AppDatabase? = null
+                  fun getInstance(context: Context): AppDatabase {
+                      return INSTANCE ?: synchronized(this) {
+                          Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "sona_calendar.db")
+                              .fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                      }
+                  }
+              }
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/data/prefs/UserPreferences.kt"] = '''package com.sona.calendar.data.prefs
+
+          import android.content.Context
+          import androidx.datastore.preferences.core.*
+          import androidx.datastore.preferences.preferencesDataStore
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.map
+
+          private val Context.dataStore by preferencesDataStore(name = "sona_prefs")
+
+          class UserPreferences(private val context: Context) {
+              private object Keys {
+                  val THEME_MODE = stringPreferencesKey("theme_mode")
+                  val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
+                  val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+                  val FIRST_DAY_MONDAY = booleanPreferencesKey("first_day_monday")
+                  val USE_24H = booleanPreferencesKey("use_24h")
+              }
+              val themeMode: Flow<String> = context.dataStore.data.map { it[Keys.THEME_MODE] ?: "DARK" }
+              val animationsEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.ANIMATIONS_ENABLED] ?: true }
+              val notificationsEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.NOTIFICATIONS_ENABLED] ?: true }
+              val firstDayMonday: Flow<Boolean> = context.dataStore.data.map { it[Keys.FIRST_DAY_MONDAY] ?: true }
+              val use24HourFormat: Flow<Boolean> = context.dataStore.data.map { it[Keys.USE_24H] ?: false }
+
+              suspend fun setThemeMode(mode: String) = context.dataStore.edit { it[Keys.THEME_MODE] = mode }
+              suspend fun setAnimationsEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.ANIMATIONS_ENABLED] = enabled }
+              suspend fun setNotificationsEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+              suspend fun setFirstDayMonday(monday: Boolean) = context.dataStore.edit { it[Keys.FIRST_DAY_MONDAY] = monday }
+              suspend fun setUse24HourFormat(use24: Boolean) = context.dataStore.edit { it[Keys.USE_24H] = use24 }
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/notifications/NotificationHelper.kt"] = '''package com.sona.calendar.notifications
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import androidx.core.app.NotificationCompat
+          import com.sona.calendar.MainActivity
+
+          object NotificationHelper {
+              const val CHANNEL_ID = "sona_calendar_reminders"
+              fun createNotificationChannel(context: Context) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(CHANNEL_ID, "SonaCalendar Reminders", NotificationManager.IMPORTANCE_HIGH)
+                      (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+                  }
+              }
+              fun showNotification(context: Context, title: String, body: String) {
+                  val intent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK }
+                  val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                  val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                      .setSmallIcon(android.R.drawable.ic_menu_agenda)
+                      .setContentTitle(title).setContentText(body)
+                      .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(pending).build()
+                  (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(System.currentTimeMillis().toInt(), notification)
+              }
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/notifications/ReminderReceiver.kt"] = '''package com.sona.calendar.notifications
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+
+          class ReminderReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  val title = intent.getStringExtra("title") ?: "Upcoming Event"
+                  val desc = intent.getStringExtra("desc") ?: "Scheduled event starting soon"
+                  NotificationHelper.showNotification(context, "SonaCalendar: $title", desc)
+              }
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/ui/theme/Theme.kt"] = '''package com.sona.calendar.ui.theme
+
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.sp
+
+          val NeonViolet = Color(0xFF7C4DFF)
+          val ElectricCyan = Color(0xFF00E5FF)
+          val NeonPink = Color(0xFFFF4081)
+          val DeepObsidian = Color(0xFF070913)
+
+          private val DarkColors = darkColorScheme(primary = NeonViolet, secondary = ElectricCyan, tertiary = NeonPink, background = DeepObsidian, surface = Color(0xFF10152B))
+          private val LightColors = lightColorScheme(primary = Color(0xFF6C63FF), secondary = Color(0xFF00B8D4), tertiary = Color(0xFFFF6B9D), background = Color(0xFFEDF2FF), surface = Color(0xFFF8FAFF))
+
+          private val SonaTypography = Typography(
+              headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp),
+              titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 20.sp),
+              titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+              bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 13.sp),
+              labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 11.sp)
+          )
+
+          @Composable
+          fun SonaCalendarTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
+              MaterialTheme(colorScheme = if (darkTheme) DarkColors else LightColors, typography = SonaTypography, content = content)
+          }
+          '''
+
+          FILES["app/src/main/java/com/sona/calendar/ui/viewmodel/CalendarViewModel.kt"] = '''package com.sona.calendar.ui.viewmodel
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import androidx.lifecycle.AndroidViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.sona.calendar.SonaApplication
+          import com.sona.calendar.data.model.CalendarEvent
+          import com.sona.calendar.notifications.ReminderReceiver
+          import kotlinx.coroutines.ExperimentalCoroutinesApi
+          import kotlinx.coroutines.FlowPreview
+          import kotlinx.coroutines.flow.*
+          import kotlinx.coroutines.launch
+
+          @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+          class CalendarViewModel(application: Application) : AndroidViewModel(application) {
+              private val app = application as SonaApplication
+              private val dao = app.database.eventDao()
+              private val prefs = app.preferences
+
+              val events: StateFlow<List<CalendarEvent>> = dao.getAllEvents().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+              val searchQuery = MutableStateFlow("")
+              val searchResults: StateFlow<List<CalendarEvent>> = searchQuery.debounce(200).flatMapLatest { q ->
+                  if (q.isBlank()) dao.getAllEvents() else dao.searchEvents(q)
+              }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+              val themeMode = prefs.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, "DARK")
+              val animationsEnabled = prefs.animationsEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+              val notificationsEnabled = prefs.notificationsEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+              val firstDayMonday = prefs.firstDayMonday.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+              val use24HourFormat = prefs.use24HourFormat.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+              fun saveEvent(event: CalendarEvent) {
+                  viewModelScope.launch {
+                      val id = if (event.id == 0L) dao.insertEvent(event) else { dao.updateEvent(event); event.id }
+                      if (notificationsEnabled.value && event.reminderMinutes >= 0) scheduleReminder(event.copy(id = id))
+                  }
+              }
+              fun deleteEvent(event: CalendarEvent) = viewModelScope.launch { dao.deleteEvent(event) }
+              fun toggleEventCompleted(event: CalendarEvent) = viewModelScope.launch { dao.updateEvent(event.copy(isCompleted = !event.isCompleted)) }
+              fun setThemeMo
